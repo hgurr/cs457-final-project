@@ -96,6 +96,7 @@
 | `message`       | string      |
 | `board`         | integer[][] |
 | `active_player` | string      |
+| `scores`        | object      |
 
 **Sample Payload**
 ```json
@@ -109,14 +110,56 @@
     [0,0,0,0,0,0,0],
     [0,0,0,1,0,0,0]
   ],
-  "active_player": "PLAYER_2"
+  "active_player": "PLAYER_2",
+  "scores": {
+    "PLAYER_1": 0,
+    "PLAYER_2": 0
+  }
 }
 ```
 `0` = empty
 `1` = Player 1 
 `2` = Player 2
 
-### 6. `ERROR`
+### 6. `STATE_RESUME`
+**Direction:** Server &rarr; Client
+
+**Purpose:** Server sends the current game state to both clients after a disconnected player successfully reconnects.
+
+**JSON Schema**
+| Keys            | Data Type   |
+|:---------------:|:-----------:|
+| `message`       | string      |
+| `board`         | integer[][] |
+| `scores`        | object      |
+| `active_player` | string      |
+| `role`          | string      |
+
+**Sample Payload**
+```json
+{
+  "message": "STATE_RESUME",
+  "board": [
+    [0,0,0,0,0,0,0],
+    [0,0,0,0,0,0,0],
+    [0,0,0,0,0,0,0],
+    [0,0,0,0,0,0,0],
+    [0,0,0,0,0,0,0],
+    [0,0,0,1,2,0,0]
+  ],
+  "scores": {
+    "PLAYER_1": 0,
+    "PLAYER_2": 0
+  },
+  "active_player": "PLAYER_1",
+  "role": "PLAYER_2"
+}
+```
+`0` = empty  
+`1` = Player 1  
+`2` = Player 2
+
+### 7. `ERROR`
 **Direction:** Server &rarr; Client
 
 **Purpose:** Server notifies the client of an out-of-turn move or invalid coordinates.
@@ -135,7 +178,7 @@
 }
 ```
 
-### 7. `DISCONNECT`
+### 8. `DISCONNECT`
 **Direction:** Client &rarr; Server
 
 **Purpose:** Client notifies the server of intentional departure/quit.
@@ -154,7 +197,7 @@
 }
 ```
 
-### 8. `GAME_OVER`
+### 9. `GAME_OVER`
 **Direction:** Server &rarr; Client
 
 **Purpose:** Server broadcasts final game outcome (Winner/Draw/Forfeit).
@@ -253,4 +296,16 @@ When an unexpected disconnect is detected, the server handles unexpected connect
 - **TCP 0-byte EOF:** If `recv()` returns 0 bytes, the server treats the connection as closed and exits the socket receive loop.
 - **Broken pipe:** If the server attempts to send data to a client that has already disconnected, it catches `BrokenPipeError` and treats the player as disconnected.
 
-The server handles the unexpected disconnect, performs cleanup, and handles the departure as a forfeit if the game is active.
+When an unexpected disconnect occurs during an active game, the server unregisters the disconnected player and closes the socket, but preserves the player's ID, original role, board state, active turn, and scores. The server allows the player 60 seconds to reconnect using the same player ID.
+
+If the player successfully reconnects within 60 seconds, the server associates the new connection with the original player role and sends a STATE_RESUME message. The message contains the current board state, scores, active player, and the receiving client's role to both connected clients. The existing game then continues without resetting the board or changing the active turn.
+
+If the player fails to reconnect within 60 seconds, the server declares the remaining connected player the winner by forfeit.
+
+## Reconnection Handling
+When an unexpected disconnection occurs during an active game, the server preserves the player's session for 60 seconds.
+- The original role and player ID of a disconnected player are preserved.
+- The game board, active player, and scores remain unchanged.
+- The disconnected player can reconnect using their original player ID.
+- Upon successful reconnection, the server restores the player's original role and sends a STATE_RESUME message to both clients.
+- If the player does not reconnect within 60 seconds, the server will declare a forfeit.

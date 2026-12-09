@@ -66,20 +66,20 @@
 ## 3. Game Behavior & Server Concurrency Architecture (Sprint 2 Deliverable)
 
 ### 3.1 Server Concurrency Strategy
-- **Architecture Choice:** [Multi-Threading (`threading.Thread`) OR Non-blocking I/O multiplexing (`select.select` / `selectors`)]
-- **Synchronization Logic:** Explain how shared game state and client list are thread-safe (e.g. `threading.Lock`) to prevent race conditions during turn processing.
+- **Architecture Choice:** Non-blocking I/O multiplexing (`select.select` / `selectors`)
+- **Synchronization Logic:** The server uses a single-threaded event loop to handle client connections and manage shared game state. Since all state modifications occur sequentially within the event loop, there is no need for threading locks.
 
 ### 3.2 State & Score Synchronization Across Clients
-- **Turn Enforcement:** Detail how the server validates active player ID before processing moves and broadcasts updated turn notifications to all clients.
-- **Score & Board Synchronization:** Describe how state broadcasts keep client screens synchronized in real time.
+- **Turn Enforcement:** The server verifies that the requesting player's ID matches the active player before accepting a move. Moves that are invalid or made out of turn are rejected with an `ERROR` message.
+- **Score & Board Synchronization:** After each valid move, the server sends a `STATE_UPDATE` containing the updated board, scores, and the active player's turn to both clients.
 
 ---
 
 ## 4. Coding & AI Implementation Plan (Sprint 3)
 
-- **Permitted AI Tools:** [e.g., GitHub Copilot, ChatGPT, Claude]
-- **AI Prompting & Constraint Strategy:** Explain how you will constrain AI models to generate code (in Python or your chosen language) that adheres strictly to the protocol blueprint and FSM designed in Sprints 1 & 2.
-- **Implementation Risk Management:** Detail your plan to leverage past programming experience and manage time to ensure code completion on schedule.
+- **Permitted AI Tools:** None
+- **AI Prompting & Constraint Strategy:** Not applicable
+- **Implementation Risk Management:** Use existing Python programming experience to incrementally develop and test the client and server. Test message handling, TCP communication, turn enforcement, and win/draw conditions to identify and resolve issues before deployment.
 
 ---
 
@@ -96,9 +96,9 @@
 ### 5.2 DHCP Pools & DNS Configuration Plan
 - **Router R1 DHCP Pool 1 (`CLIENT1_POOL`):** Leases `192.168.10.10` - `192.168.10.50`, gateway `192.168.10.1`, DNS `10.0.0.2`.
 - **Router R1 DHCP Pool 2 (`CLIENT2_POOL`):** Leases `192.168.11.10` - `192.168.11.50`, gateway `192.168.11.1`, DNS `10.0.0.2`.
-- **Router R2 Authoritative DNS:** Configured with `ip dns server` and static host mapping `server.[yourlastname].edu` -> `192.168.20.100`.
+- **Router R2 Authoritative DNS:** Configured with `ip dns server` and static host mapping `server.gurr.edu` -> `192.168.20.100`.
 
 ### 5.3 Deployment Strategy & Wireshark Trace Capture
 - **CML Deployment Strategy:** Deploy `server.py` onto Subnet C node (`192.168.20.100`) behind Router R2, and `client.py` onto Subnet A and Subnet B nodes behind Router R1.
-- **Cisco Infrastructure Configuration:** Router R1 DHCP pools (`CLIENT1_POOL`, `CLIENT2_POOL`) and Router R2 authoritative DNS (`ip host server.[lastname].edu 192.168.20.100`).
+- **Cisco Infrastructure Configuration:** Router R1 DHCP pools (`CLIENT1_POOL`, `CLIENT2_POOL`) and Router R2 authoritative DNS (`ip host server.gurr.edu 192.168.20.100`).
 - **Wireshark Trace Capture Plan:** Capture DHCP DORA exchange (`dhcp_negotiation.pcap`) and DNS query/response resolution (`dns_lookup.pcap`).

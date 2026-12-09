@@ -10,11 +10,11 @@ Incoming messages are formatted as newline-delimited JSON. If messages are incom
 
 When a client connects, the server assigns them a player slot. The first player to connect receives a "WAITING" status. Once the second player connects, both players receive a "JOINED" status along with the initial "STATE_UPDATE."
 
-During gameplay, the server processes players' move requests, validates them, updates the game state, and queues responses for the appropriate clients. If a client disconnects, the server unregisters and closes their socket, removes them from the list of active clients, and notifies the remaining player if there is an ongoing round.
+During gameplay, the server processes players' move requests, validates them, updates the game state, and queues responses for the appropriate clients. If a client intentionally disconnects, the server handles the departure as a forfeit. If a client unexpectedly disconnects during an active game, the server preserves the game state and allows the player 60 seconds to reconnect. The disconnected player's socket is unregistered and closed, but their player ID, original role, board state, active turn, and scores are retained. If the player reconnects using the same player ID within the 60-second window, the server associates the new socket with the original player role and sends a STATE_RESUME message. The message contains the current board state, scores, and the active player information to both connected clients. If the reconnection period expires, the server declares the remaining player the winner by forfeit.
 
 ## Thread Safety, Lock Acquisition & State Isolation Strategy
 
-The server operates using a single-threaded event loop, meaning that all changes to the game state occur sequentially within the loop. As a result, there is no need for `threading.Lock` because no other thread can modify the shared state. This design effectively prevents concurrent state mutations and race conditions. Each move's validation and the subsequent state update are completed within the same event-loop handler before any additional game-state operations are processed.
+The server operates using a single-threaded event loop, meaning that all changes to the game state occur sequentially within the loop. As a result, there is no need for `threading.Lock` because no other thread can modify the shared state. The design effectively prevents concurrent state mutations and race conditions. Each move's validation and the subsequent state update are completed within the same event-loop handler before any additional game-state operations are processed.
 
 **Shared Resource State Isolation Strategy:**
 
@@ -24,6 +24,7 @@ The server operates using a single-threaded event loop, meaning that all changes
 - **Client Input and Output Buffers:** Accessed only by the event loop.
 - **State Version and Acknowledgment Set:** Modified only by the event loop.
 - **Round Scores:** Modified only by the event loop.
+- **Disconnected Player Sessions and Reconnection Deadlines:** Moddified only by the event loop.
 
 When the server receives a MOVE request, several conditions are validated: the game status, the sender's turn, the column range (0-6), column capacity, and acknowledgment status. If any of these conditions are not met, the server will return an ERROR without making any changes to the board, turn, or scores.
 
@@ -37,13 +38,14 @@ sequenceDiagram
     participant S as Game Server
     actor P2 as Player 2
 
-    P1->>S: Connect
-    S-->>P1: WAITING
-    P2->>S: Connect
-    S-->>P1: JOINED
-    S-->>P2: JOINED
-    S-->>P1: STATE_UPDATE (empty board, P1 turn)
-    S-->>P2: STATE_UPDATE (empty board, P1 turn)
+    P1->>S: CONNECT
+    S-->>P1: LOBBY_WAIT
+
+    P2->>S: CONNECT
+    S-->>P1: GAME_START
+    S-->>P2: GAME_START
+    S-->>P1: STATE_UPDATE (empty board, scores, P1 turn)
+    S-->>P2: STATE_UPDATE (empty board, scores, P1 turn)
 
     P1->>S: MOVE (column 3)
     Note over S: Validate game status, active turn, column range, and available space
@@ -52,8 +54,8 @@ sequenceDiagram
         S-->>P1: ERROR (reason)
     else Valid move
         Note over S: Update board and check for win or draw
-        S-->>P1: STATE_UPDATE (updated board and turn)
-        S-->>P2: STATE_UPDATE (updated board and turn)
+        S-->>P1: STATE_UPDATE (updated board, scores, and turn)
+        S-->>P2: STATE_UPDATE (updated board, scores, and turn)
 
         alt Round continues
             P2->>S: MOVE (column 2)
@@ -63,22 +65,35 @@ sequenceDiagram
                 S-->>P2: ERROR (reason)
             else Valid move
                 Note over S: Update board and check for win or draw
-                S-->>P1: STATE_UPDATE (updated board and turn)
-                S-->>P2: STATE_UPDATE (updated board and turn)
+                S-->>P1: STATE_UPDATE (updated board, scores, and turn)
+                S-->>P2: STATE_UPDATE (updated board, scores, and turn)
             end
         else Player wins or round ends in a draw
-            S-->>P1: ROUND_OVER (result and final board)
-            S-->>P2: ROUND_OVER (result and final board)
-            Note over S: Update round scores and leaderboard in memory
-            S-->>P1: SCORE_UPDATE (updated leaderboard)
-            S-->>P2: SCORE_UPDATE (updated leaderboard)
+            S-->>P1: GAME_OVER (result and winner)
+            S-->>P2: GAME_OVER (result and winner)
         end
     end
 
-    opt Player disconnects
-        P1-xS: Disconnect
-        Note over S: Unregister and close the disconnected socket
-        S-->>P2: ERROR (opponent disconnected)
+    opt Unexpected player disconnects during active game
+        P1-xS: Connection lost
+        Note over S: Preserve board, scores, active turn, player ID, and role
+        Note over S: Start 60-second reconnection period
+
+        alt Player reconnects within 60 seconds
+            P1->>S: CONNECT (same player ID)
+            S-->>P1: STATE_RESUME (board, scores, active player, role)
+            S-->>P2: STATE_RESUME (board, scores, active player, role)
+            Note over S: Resume the existing game
+        else Reconnection period expires
+            Note over S: Declare remaining player winner by forfeit
+            S-->>P2: GAME_OVER (FORFEIT)
+        end
+    end
+
+    opt Intentional player disconnects
+        P1->>S: DISCONNECT
+        Note over S: Handle departure as a forfeit
+        S-->>P2: GAME_OVER (FORFEIT)
     end
 ```
 
